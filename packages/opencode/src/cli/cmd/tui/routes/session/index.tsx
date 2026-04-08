@@ -6,6 +6,7 @@ import {
   createSignal,
   For,
   Match,
+  onCleanup,
   on,
   onMount,
   Show,
@@ -19,7 +20,14 @@ import { useSync } from "@tui/context/sync"
 import { SplitBorder } from "@tui/component/border"
 import { Spinner } from "@tui/component/spinner"
 import { selectedForeground, useTheme } from "@tui/context/theme"
-import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA } from "@opentui/core"
+import {
+  BoxRenderable,
+  CliRenderEvents,
+  ScrollBoxRenderable,
+  addDefaultParsers,
+  TextAttributes,
+  RGBA,
+} from "@opentui/core"
 import { Prompt, type PromptRef } from "@tui/component/prompt"
 import type {
   AssistantMessage,
@@ -55,6 +63,7 @@ import { parsePatch } from "diff"
 import { useDialog } from "../../ui/dialog"
 import { TodoItem } from "../../component/todo-item"
 import { DialogMessage } from "./dialog-message"
+import { ImageViewer } from "./image-viewer"
 import type { PromptInfo } from "../../component/prompt/history"
 import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { DialogTimeline } from "./dialog-timeline"
@@ -82,6 +91,7 @@ import { formatTranscript } from "../../util/transcript"
 import { UI } from "@/cli/ui.ts"
 import { useTuiConfig } from "../../context/tui-config"
 import { getScrollAcceleration } from "../../util/scroll"
+import { TerminalImage } from "../../util/terminal-image"
 import { TuiPluginRuntime } from "../../plugin"
 
 addDefaultParsers(parsers.parsers)
@@ -153,6 +163,7 @@ export function Session() {
   const [diffWrapMode] = kv.signal<"word" | "none">("diff_wrap_mode", "word")
   const [animationsEnabled, setAnimationsEnabled] = kv.signal("animations_enabled", true)
   const [showGenericToolOutput, setShowGenericToolOutput] = kv.signal("generic_tool_output_visibility", false)
+  const [viewer, setViewer] = createSignal<{ id: number; mime: string; filename?: string; url: string }>()
 
   const wide = createMemo(() => dimensions().width > 120)
   const sidebarVisible = createMemo(() => {
@@ -1123,6 +1134,14 @@ export function Session() {
                             <DialogMessage
                               messageID={message.id}
                               sessionID={route.sessionID}
+                              onImage={(file) => {
+                                setViewer({
+                                  id: Date.now(),
+                                  mime: file.mime,
+                                  filename: file.filename,
+                                  url: file.url,
+                                })
+                              }}
                               setPrompt={(promptInfo) => prompt?.set(promptInfo)}
                             />
                           ))
@@ -1178,6 +1197,15 @@ export function Session() {
             </box>
           </Show>
           <Toast />
+          <Show when={viewer()} keyed>
+            {(file) => (
+              <ImageViewer
+                file={{ mime: file.mime, filename: file.filename, url: file.url }}
+                policy={tuiConfig.image_render}
+                onClose={() => setViewer(undefined)}
+              />
+            )}
+          </Show>
         </box>
         <Show when={sidebarVisible()}>
           <Switch>
@@ -1222,17 +1250,37 @@ function UserMessage(props: {
   pending?: string
 }) {
   const ctx = use()
+  const renderer = useRenderer()
+  const tui = useTuiConfig()
   const local = useLocal()
   const text = createMemo(() => props.parts.flatMap((x) => (x.type === "text" && !x.synthetic ? [x] : []))[0])
   const files = createMemo(() => props.parts.flatMap((x) => (x.type === "file" ? [x] : [])))
   const { theme } = useTheme()
   const [hover, setHover] = createSignal(false)
+  const [rev, setRev] = createSignal(0)
   const queued = createMemo(() => props.pending && props.message.id > props.pending)
   const color = createMemo(() => local.agent.color(props.message.agent))
   const queuedFg = createMemo(() => selectedForeground(theme, color()))
   const metadataVisible = createMemo(() => queued() || ctx.showTimestamps())
 
   const compaction = createMemo(() => props.parts.find((x) => x.type === "compaction"))
+  const image = createMemo(() => {
+    rev()
+    return TerminalImage.detect({
+      caps: renderer.capabilities,
+      policy: tui.image_render,
+    })
+  })
+
+  onMount(() => {
+    const sync = () => {
+      setRev((x) => x + 1)
+    }
+    renderer.on(CliRenderEvents.CAPABILITIES, sync)
+    onCleanup(() => {
+      renderer.off(CliRenderEvents.CAPABILITIES, sync)
+    })
+  })
 
   return (
     <>
@@ -1271,6 +1319,9 @@ function UserMessage(props: {
                     return (
                       <text fg={theme.text}>
                         <span style={{ bg: bg(), fg: theme.background }}> {MIME_BADGE[file.mime] ?? file.mime} </span>
+                        <Show when={file.mime.startsWith("image/") && image().mode !== "none"}>
+                          <span style={{ bg: theme.backgroundPanel, fg: theme.textMuted }}> {image().mode} </span>
+                        </Show>
                         <span style={{ bg: theme.backgroundElement, fg: theme.textMuted }}> {file.filename} </span>
                       </text>
                     )

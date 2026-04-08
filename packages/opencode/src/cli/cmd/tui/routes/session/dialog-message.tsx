@@ -6,105 +6,132 @@ import { useRoute } from "@tui/context/route"
 import { Clipboard } from "@tui/util/clipboard"
 import type { PromptInfo } from "@tui/component/prompt/history"
 import { strip } from "@tui/component/prompt/part"
+import type { DialogContext } from "@tui/ui/dialog"
 
 export function DialogMessage(props: {
   messageID: string
   sessionID: string
   setPrompt?: (prompt: PromptInfo) => void
+  onImage?: (file: { mime: string; filename?: string; url: string }) => void
 }) {
   const sync = useSync()
   const sdk = useSDK()
   const message = createMemo(() => sync.data.message[props.sessionID]?.find((x) => x.id === props.messageID))
   const route = useRoute()
-
-  return (
-    <DialogSelect
-      title="Message Actions"
-      options={[
+  const files = createMemo(() => {
+    const msg = message()
+    if (!msg) return []
+    return (sync.data.part[msg.id] ?? []).flatMap((part) => {
+      if (part.type !== "file" || !part.mime.startsWith("image/")) return []
+      return [part]
+    })
+  })
+  const options = createMemo(() => {
+    const preview = files().flatMap((part, idx) => {
+      return [
         {
-          title: "Revert",
-          value: "session.revert",
-          description: "undo messages and file changes",
-          onSelect: (dialog) => {
-            const msg = message()
-            if (!msg) return
-
-            sdk.client.session.revert({
-              sessionID: props.sessionID,
-              messageID: msg.id,
-            })
-
-            if (props.setPrompt) {
-              const parts = sync.data.part[msg.id]
-              const promptInfo = parts.reduce(
-                (agg, part) => {
-                  if (part.type === "text") {
-                    if (!part.synthetic) agg.input += part.text
-                  }
-                  if (part.type === "file") agg.parts.push(strip(part))
-                  return agg
-                },
-                { input: "", parts: [] as PromptInfo["parts"] },
-              )
-              props.setPrompt(promptInfo)
-            }
-
+          title: files().length > 1 ? `Open ${part.filename ?? idx + 1}` : "Open image viewer",
+          value: `message.preview.${idx}`,
+          description: `show ${part.filename ?? "image"} in viewer`,
+          onSelect: (dialog: DialogContext) => {
             dialog.clear()
+            props.onImage?.({
+              mime: part.mime,
+              filename: part.filename,
+              url: part.url,
+            })
           },
         },
-        {
-          title: "Copy",
-          value: "message.copy",
-          description: "message text to clipboard",
-          onSelect: async (dialog) => {
-            const msg = message()
-            if (!msg) return
+      ]
+    })
 
+    return [
+      ...preview,
+      {
+        title: "Revert",
+        value: "session.revert",
+        description: "undo messages and file changes",
+        onSelect: (dialog) => {
+          const msg = message()
+          if (!msg) return
+
+          sdk.client.session.revert({
+            sessionID: props.sessionID,
+            messageID: msg.id,
+          })
+
+          if (props.setPrompt) {
             const parts = sync.data.part[msg.id]
-            const text = parts.reduce((agg, part) => {
-              if (part.type === "text" && !part.synthetic) {
-                agg += part.text
-              }
-              return agg
-            }, "")
+            const promptInfo = parts.reduce(
+              (agg, part) => {
+                if (part.type === "text") {
+                  if (!part.synthetic) agg.input += part.text
+                }
+                if (part.type === "file") agg.parts.push(strip(part))
+                return agg
+              },
+              { input: "", parts: [] as PromptInfo["parts"] },
+            )
+            props.setPrompt(promptInfo)
+          }
 
-            await Clipboard.copy(text)
-            dialog.clear()
-          },
+          dialog.clear()
         },
-        {
-          title: "Fork",
-          value: "session.fork",
-          description: "create a new session",
-          onSelect: async (dialog) => {
-            const result = await sdk.client.session.fork({
-              sessionID: props.sessionID,
-              messageID: props.messageID,
-            })
-            const initialPrompt = (() => {
-              const msg = message()
-              if (!msg) return undefined
-              const parts = sync.data.part[msg.id]
-              return parts.reduce(
-                (agg, part) => {
-                  if (part.type === "text") {
-                    if (!part.synthetic) agg.input += part.text
-                  }
-                  if (part.type === "file") agg.parts.push(part)
-                  return agg
-                },
-                { input: "", parts: [] as PromptInfo["parts"] },
-              )
-            })()
-            route.navigate({
-              sessionID: result.data!.id,
-              type: "session",
-              initialPrompt,
-            })
-            dialog.clear()
-          },
+      },
+      {
+        title: "Copy",
+        value: "message.copy",
+        description: "message text to clipboard",
+        onSelect: async (dialog) => {
+          const msg = message()
+          if (!msg) return
+
+          const parts = sync.data.part[msg.id]
+          const text = parts.reduce((agg, part) => {
+            if (part.type === "text" && !part.synthetic) {
+              agg += part.text
+            }
+            return agg
+          }, "")
+
+          await Clipboard.copy(text)
+          dialog.clear()
         },
-      ]}
-    />
-  )
+      },
+      {
+        title: "Fork",
+        value: "session.fork",
+        description: "create a new session",
+        onSelect: async (dialog) => {
+          const result = await sdk.client.session.fork({
+            sessionID: props.sessionID,
+            messageID: props.messageID,
+          })
+          const initialPrompt = (() => {
+            const msg = message()
+            if (!msg) return undefined
+            const parts = sync.data.part[msg.id]
+            return parts.reduce(
+              (agg, part) => {
+                if (part.type === "text") {
+                  if (!part.synthetic) agg.input += part.text
+                }
+                if (part.type === "file") agg.parts.push(part)
+                return agg
+              },
+              { input: "", parts: [] as PromptInfo["parts"] },
+            )
+          })()
+          route.navigate({
+            sessionID: result.data!.id,
+            type: "session",
+            initialPrompt,
+          })
+          dialog.clear()
+        },
+      },
+    ]
+  })
+
+  return <DialogSelect title="Message Actions" options={options()} />
 }
