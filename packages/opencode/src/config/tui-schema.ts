@@ -23,6 +23,10 @@ export const TuiOptions = z.object({
     .optional()
     .describe("Control diff rendering style: 'auto' adapts to terminal width, 'stacked' always shows single column"),
   mouse: z.boolean().optional().describe("Enable or disable mouse capture (default: true)"),
+  image_render: z
+    .enum(["auto", "off", "force_ascii"])
+    .optional()
+    .describe("Control image rendering mode in terminal sessions"),
 })
 
 export const TuiInfo = z
