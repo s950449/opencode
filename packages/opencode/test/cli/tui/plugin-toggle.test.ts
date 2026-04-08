@@ -157,3 +157,31 @@ test("kv plugin_enabled overrides tui config on startup", async () => {
     delete process.env.OPENCODE_PLUGIN_META_FILE
   }
 })
+
+test("can disable internal sidebar buddy plugin from config", async () => {
+  const get = spyOn(TuiConfig, "get").mockResolvedValue({
+    plugin: [],
+    plugin_enabled: {
+      "internal:sidebar-buddy": false,
+    },
+    plugin_origins: [],
+  })
+  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
+
+  try {
+    await TuiPluginRuntime.init(createTuiPluginApi())
+
+    expect(TuiPluginRuntime.list().find((item) => item.id === "internal:sidebar-buddy")).toEqual({
+      id: "internal:sidebar-buddy",
+      source: "internal",
+      spec: "internal:sidebar-buddy",
+      target: "internal:sidebar-buddy",
+      enabled: false,
+      active: false,
+    })
+  } finally {
+    await TuiPluginRuntime.dispose()
+    get.mockRestore()
+    wait.mockRestore()
+  }
+})
